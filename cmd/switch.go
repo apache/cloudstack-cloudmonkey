@@ -42,7 +42,7 @@ func init() {
 			value := strings.Trim(strings.Join(r.Args[1:], " "), " ")
 			config.Debug("Switch command received:", subCommand, " values:", value)
 			if r.Args[len(r.Args)-1] == "-h" {
-				fmt.Println("Usage: switch <subcommand> <option>. Press tab-tab to see available subcommands and options.")
+				fmt.Println("Usage: switch <subcommand> <option>. Press tab-tab to see available subcommands and options. Run \"switch profile\" without a name to list the configured profiles.")
 				return nil
 			}
 			validArgs := r.Command.SubCommands[subCommand]
@@ -53,6 +53,10 @@ func init() {
 			}
 
 			if subCommand == "profile" {
+				if value == "" {
+					printProfiles(r)
+					return nil
+				}
 				if err := r.Config.LoadProfile(value, false); err != nil {
 					if r.Config.HasShell {
 						fmt.Printf("Failed to switch to server profile: %s due to: %v\n", value, err)
