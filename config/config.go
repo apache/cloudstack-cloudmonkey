@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"os/signal"
 	"path"
@@ -259,6 +260,45 @@ var profiles []string
 // GetProfiles returns list of available profiles
 func GetProfiles() []string {
 	return profiles
+}
+
+// ProfileSummary describes a configured profile without its credentials
+type ProfileSummary struct {
+	Name   string
+	URL    string
+	Active bool
+}
+
+// redactURL drops any user info (user:password@) from a profile URL
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.User = nil
+	return u.String()
+}
+
+// ListProfiles returns the profiles in the config file, in file order,
+// with the active profile marked. Credentials are never included.
+func (c *Config) ListProfiles() []ProfileSummary {
+	conf := readConfig(c)
+	activeProfile := ""
+	if c.Core != nil {
+		activeProfile = c.Core.ProfileName
+	}
+	var summaries []ProfileSummary
+	for _, section := range conf.Sections() {
+		if section.Name() == ini.DEFAULT_SECTION {
+			continue
+		}
+		summaries = append(summaries, ProfileSummary{
+			Name:   section.Name(),
+			URL:    redactURL(section.Key("url").String()),
+			Active: section.Name() == activeProfile,
+		})
+	}
+	return summaries
 }
 
 // SetupContext initializes the context and signal handling for the config.
