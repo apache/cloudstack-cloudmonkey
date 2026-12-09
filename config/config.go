@@ -470,6 +470,7 @@ func (c *Config) LoadProfile(name string, isExit bool) error {
 	conf.Section(name).MapTo(profile)
 	setActiveProfile(c, profile)
 	c.Core.ProfileName = name
+	c.CredentialsSupplied = false
 	return nil
 }
 
