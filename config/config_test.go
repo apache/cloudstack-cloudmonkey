@@ -114,3 +114,47 @@ func TestPromptAddsFIPSIndicatorForHmacSHA512(t *testing.T) {
 		t.Fatalf("prompt = %q, want FIPS profile indicator", got)
 	}
 }
+
+func TestLoadProfileResetsCredentialsSupplied(t *testing.T) {
+	dir := t.TempDir()
+	configFile := filepath.Join(dir, "config")
+	conf := ini.Empty()
+	conf.Section(ini.DEFAULT_SECTION).ReflectFrom(testCore())
+	conf.Section("passwordprofile").ReflectFrom(&ServerProfile{
+		URL:      DefaultACSAPIEndpoint,
+		Username: "admin",
+		Password: "secret",
+		Domain:   "/",
+	})
+	if err := conf.SaveTo(configFile); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &Config{
+		Dir:                 dir,
+		ConfigFile:          configFile,
+		HistoryFile:         filepath.Join(dir, "history"),
+		Core:                testCore(),
+		CredentialsSupplied: true,
+	}
+
+	// Failed profile load must not clear CredentialsSupplied.
+	if err := cfg.LoadProfile("nonexistent", false); err == nil {
+		t.Fatal("expected error loading nonexistent profile, got nil")
+	}
+	if !cfg.CredentialsSupplied {
+		t.Fatal("CredentialsSupplied was cleared on failed LoadProfile")
+	}
+
+	// Successful profile load resets CredentialsSupplied so the loaded profile's
+	// authentication settings take effect (e.g. interactive `switch profile`).
+	if err := cfg.LoadProfile("passwordprofile", false); err != nil {
+		t.Fatalf("LoadProfile(passwordprofile) returned error: %v", err)
+	}
+	if cfg.CredentialsSupplied {
+		t.Fatal("CredentialsSupplied = true after LoadProfile, want false")
+	}
+	if cfg.Core.ProfileName != "passwordprofile" {
+		t.Fatalf("ProfileName = %q, want %q", cfg.Core.ProfileName, "passwordprofile")
+	}
+}
