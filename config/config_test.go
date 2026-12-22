@@ -114,3 +114,66 @@ func TestPromptAddsFIPSIndicatorForHmacSHA512(t *testing.T) {
 		t.Fatalf("prompt = %q, want FIPS profile indicator", got)
 	}
 }
+
+func TestListProfilesMarksActiveAndOmitsCredentials(t *testing.T) {
+	dir := t.TempDir()
+	configFile := filepath.Join(dir, "config")
+	conf := ini.Empty()
+	conf.Section(ini.DEFAULT_SECTION).ReflectFrom(testCore())
+	conf.Section("localcloud").ReflectFrom(&ServerProfile{
+		URL:       DefaultACSAPIEndpoint,
+		Username:  "admin",
+		Password:  "password",
+		APIKey:    "api-key",
+		SecretKey: "secret-key",
+	})
+	conf.Section("prod").ReflectFrom(&ServerProfile{
+		URL:       "https://user:hunter2@cloud.example.com/client/api",
+		APIKey:    "prod-api-key",
+		SecretKey: "prod-secret-key",
+	})
+	if err := conf.SaveTo(configFile); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &Config{ConfigFile: configFile, Core: testCore()}
+	got := cfg.ListProfiles()
+	want := []ProfileSummary{
+		{Name: "localcloud", URL: DefaultACSAPIEndpoint, Active: true},
+		{Name: "prod", URL: "https://cloud.example.com/client/api", Active: false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("ListProfiles() returned %d profiles, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ListProfiles()[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	for _, p := range got {
+		for _, secret := range []string{"password", "hunter2", "api-key", "secret-key"} {
+			if strings.Contains(p.URL, secret) {
+				t.Fatalf("profile %q leaks %q in URL %q", p.Name, secret, p.URL)
+			}
+		}
+	}
+}
+
+func TestListProfilesNoActiveMatch(t *testing.T) {
+	dir := t.TempDir()
+	configFile := filepath.Join(dir, "config")
+	conf := ini.Empty()
+	core := testCore()
+	core.ProfileName = "missing"
+	conf.Section(ini.DEFAULT_SECTION).ReflectFrom(core)
+	conf.Section("localcloud").ReflectFrom(&ServerProfile{URL: DefaultACSAPIEndpoint})
+	if err := conf.SaveTo(configFile); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{ConfigFile: configFile, Core: core}
+	for _, p := range cfg.ListProfiles() {
+		if p.Active {
+			t.Fatalf("profile %q marked active, but active profile is %q", p.Name, core.ProfileName)
+		}
+	}
+}
