@@ -504,9 +504,13 @@ func NewAPIRequest(r *Request, api string, args []string, isAsync bool) (map[str
 				return processAPIResponse(r, response, isAsync)
 			}
 		}
+	} else if len(r.Config.ActiveProfile.APIKey) > 0 || len(r.Config.ActiveProfile.SecretKey) > 0 {
+		if r.CredentialsSupplied {
+			return nil, errors.New("both apikey and secretkey must be provided when authenticating with keys")
+		}
 	}
 
-	if hasPasswordAuth {
+	if hasPasswordAuth && !r.CredentialsSupplied {
 		usingSessionAuth = true
 		sessionKey, err := Login(r)
 		if err != nil {
