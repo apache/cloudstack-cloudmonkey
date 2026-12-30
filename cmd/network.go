@@ -38,6 +38,38 @@ import (
 	"github.com/apache/cloudstack-cloudmonkey/config"
 )
 
+const (
+	twoFactorCodeParam = "codefor2fa"
+	// error code returned when an API needs a (valid) 2FA code
+	twoFactorCodeRequired = 512
+)
+
+// apiError is an error response returned by the management server
+type apiError struct {
+	code    int
+	message string
+}
+
+func (e *apiError) Error() string {
+	return e.message
+}
+
+func isTwoFactorCodeRequired(err error) bool {
+	var apiErr *apiError
+	return errors.As(err, &apiErr) && apiErr.code == twoFactorCodeRequired
+}
+
+func readTwoFactorCode(r *Request) string {
+	activeSpinners := r.Config.PauseActiveSpinners()
+	fmt.Print("Enter 2FA code: ")
+	var code string
+	fmt.Scanln(&code)
+	if activeSpinners > 0 {
+		r.Config.ResumePausedSpinners()
+	}
+	return code
+}
+
 func findSessionCookie(cookies []*http.Cookie) *http.Cookie {
 	if cookies == nil {
 		return nil
@@ -99,16 +131,10 @@ func checkLogin2FAPromptAndValidate(r *Request, response map[string]interface{},
 		config.Debug("2FA is already verified for the user, skipping 2FA validation")
 		return nil
 	}
-	activeSpinners := r.Config.PauseActiveSpinners()
-	fmt.Print("Enter 2FA code: ")
-	var code string
-	fmt.Scanln(&code)
-	if activeSpinners > 0 {
-		r.Config.ResumePausedSpinners()
-	}
+	code := readTwoFactorCode(r)
 	params := make(url.Values)
 	params.Add("command", "validateUserTwoFactorAuthenticationCode")
-	params.Add("codefor2fa", code)
+	params.Add(twoFactorCodeParam, code)
 	params.Add("sessionkey", sessionKey)
 
 	msURL, _ := url.Parse(r.Config.ActiveProfile.URL)
@@ -229,6 +255,15 @@ func cloneRequestParams(params url.Values) url.Values {
 	return cloned
 }
 
+func hasTwoFactorCode(params url.Values) bool {
+	for key := range params {
+		if strings.EqualFold(key, twoFactorCodeParam) {
+			return true
+		}
+	}
+	return false
+}
+
 func buildAPIRequestParams(r *Request, api string, args []string) url.Values {
 	params := make(url.Values)
 	params.Add("command", api)
@@ -306,7 +341,7 @@ func executeSignedAPIRequest(r *Request, unsignedParams url.Values, algorithm st
 	if err != nil {
 		return nil, err
 	}
-	if r.Config.Core.PostRequest {
+	if r.Config.Core.PostRequest || hasTwoFactorCode(params) {
 		params.Add("signature", signature)
 	} else {
 		encodedParams = encodedParams + fmt.Sprintf("&signature=%s", url.QueryEscape(signature))
@@ -325,8 +360,12 @@ func parseAPIResponse(body []byte) (map[string]interface{}, error) {
 	}
 
 	if apiResponse := getResponseData(data); apiResponse != nil {
-		if _, ok := apiResponse["errorcode"]; ok {
-			return nil, fmt.Errorf("(HTTP %v, error code %v) %v", apiResponse["errorcode"], apiResponse["cserrorcode"], apiResponse["errortext"])
+		if errorCode, ok := apiResponse["errorcode"]; ok {
+			code, _ := errorCode.(float64)
+			return nil, &apiError{
+				code:    int(code),
+				message: fmt.Sprintf("(HTTP %v, error code %v) %v", errorCode, apiResponse["cserrorcode"], apiResponse["errortext"]),
+			}
 		}
 		return apiResponse, nil
 	}
@@ -580,7 +619,7 @@ func processAPIResponse(r *Request, response *http.Response, isAsync bool) (map[
 // we can implement further conditions to do POST or GET (or other http commands) here
 func executeRequest(r *Request, requestURL string, params url.Values) (*http.Response, error) {
 	config.SetupContext(r.Config)
-	if params.Has("password") || params.Has("userdata") || r.Config.Core.PostRequest {
+	if params.Has("password") || params.Has("userdata") || hasTwoFactorCode(params) || r.Config.Core.PostRequest {
 		requestURL = r.Config.ActiveProfile.URL
 		config.Debug("Using HTTP POST for the request: ", requestURL)
 		return r.Client().PostForm(requestURL, params)
