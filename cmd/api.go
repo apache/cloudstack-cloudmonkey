@@ -92,6 +92,12 @@ func init() {
 			}
 
 			response, err := NewAPIRequest(r, api.Name, apiArgs, api.Async)
+			if r.Config.HasShell && isTwoFactorCodeRequired(err) && !hasTwoFactorCode(buildAPIRequestParams(r, api.Name, apiArgs)) {
+				if code := readTwoFactorCode(r); code != "" {
+					apiArgs = append(apiArgs, twoFactorCodeParam+"="+code)
+					response, err = NewAPIRequest(r, api.Name, apiArgs, api.Async)
+				}
+			}
 			if err != nil {
 				if strings.HasSuffix(err.Error(), "context canceled") {
 					return nil

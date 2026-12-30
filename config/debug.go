@@ -17,7 +17,11 @@
 
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
 
 var debuggingEnabled bool
 
@@ -31,13 +35,20 @@ func DisableDebugging() {
 	debuggingEnabled = false
 }
 
+// matches the 2FA code in URLs, command lines and printed url.Values
+var twoFactorCodePattern = regexp.MustCompile(`(?i)(codefor2fa(?:=|:\[))[^&\s,\]]*`)
+
+func maskTwoFactorCode(message string) string {
+	return twoFactorCodePattern.ReplaceAllString(message, "${1}***")
+}
+
 // Debug allows debugging when enabled
 func Debug(params ...interface{}) {
 	if debuggingEnabled {
-		fmt.Printf("[debug] ")
+		var message strings.Builder
 		for _, param := range params {
-			fmt.Printf("%v", param)
+			fmt.Fprintf(&message, "%v", param)
 		}
-		fmt.Println()
+		fmt.Println("[debug] " + maskTwoFactorCode(message.String()))
 	}
 }
