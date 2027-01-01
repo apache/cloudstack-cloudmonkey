@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
-	"strings"
 	"sync/atomic"
 
 	"github.com/ergochat/readline/internal/platform"
@@ -47,38 +46,9 @@ func newOpCompleter(w *terminal, op *operation) *opCompleter {
 	}
 }
 
-func (o *opCompleter) truncateBufferAfterLastEqual(completion []rune) {
-	bufRunes := o.op.buf.Runes()
-	for i := len(bufRunes) - 1; i >= 0; i-- {
-		if bufRunes[i] == '=' {
-			prefix := bufRunes[i+1:] // part after '=' in buffer
-			if len(prefix) > 0 && len(completion) >= len(prefix) && string(completion[:len(prefix)]) == string(prefix) {
-				o.op.buf.Set(bufRunes[:i+1]) // Keep content till '='
-			}
-			break
-		}
-	}
-}
-
-func (o *opCompleter) writeRunes(candidate []rune) {
-	selected := candidate
-	spaceFound := false
-	for idx, r := range candidate {
-		if r == ' ' {
-			spaceFound = true
-		}
-		if spaceFound && r == '(' {
-			o.truncateBufferAfterLastEqual(candidate[idx+1:])
-			selected = candidate[:idx]
-			break
-		}
-	}
-	o.op.buf.WriteRunes(selected)
-}
-
 func (o *opCompleter) doSelect() {
 	if len(o.candidate) == 1 {
-		o.writeRunes(o.candidate[0])
+		o.op.buf.WriteRunes(o.candidate[0])
 		o.ExitCompleteMode(false)
 		return
 	}
@@ -262,7 +232,7 @@ func (o *opCompleter) OnComplete() (ringBell bool) {
 	if !o.IsInCompleteMode() {
 		if len(newLines) == 1 {
 			// not yet in complete mode but only 1 candidate so complete it
-			o.writeRunes(newLines[0])
+			buf.WriteRunes(newLines[0])
 			o.ExitCompleteMode(false)
 			return true
 		}
@@ -294,7 +264,7 @@ func (o *opCompleter) HandleCompleteSelect(r rune) (stayInMode bool) {
 	switch r {
 	case CharEnter, CharCtrlJ:
 		next = false
-		o.writeRunes(o.candidate[o.candidateChoice])
+		o.op.buf.WriteRunes(o.candidate[o.candidateChoice])
 		o.ExitCompleteMode(false)
 	case CharLineStart:
 		o.lineStart()
@@ -489,33 +459,6 @@ func (o *opCompleter) CompleteRefresh() {
 
 	// wrote out choices over "lines", move back to cursor (positioned at index)
 	fmt.Fprintf(buf, "\033[%dA", lines)
-
-	// Redraw the prompt and buffer since \033[J may have cleared them
-	// Calculate which line the cursor is on (0-indexed, where 0 is the prompt line)
-	cursorLine := o.op.buf.IdxLine(tWidth)
-
-	// Move to the beginning of the prompt line (line 0)
-	if cursorLine > 0 {
-		fmt.Fprintf(buf, "\033[%dA", cursorLine)
-	}
-	// Move to column 1 to redraw from the start
-	buf.WriteString("\033[1G")
-	// Redraw prompt and buffer content
-	cfg := o.op.GetConfig()
-	buf.WriteString(cfg.Prompt)
-	buf.WriteString("\x1b[0K") // Clear line from cursor right
-	rs := o.op.buf.Runes()
-	for _, e := range cfg.Painter(rs, o.op.buf.Pos()) {
-		if e == '\t' {
-			buf.WriteString(strings.Repeat(" ", runes.TabWidth))
-		} else {
-			buf.WriteRune(e)
-		}
-	}
-	// Now position cursor correctly - move back down to the cursor line
-	if cursorLine > 0 {
-		fmt.Fprintf(buf, "\033[%dB", cursorLine)
-	}
 	buf.Write(o.op.buf.getBackspaceSequence())
 	buf.Flush()
 }
